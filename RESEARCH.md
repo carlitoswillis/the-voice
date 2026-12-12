@@ -51,19 +51,22 @@ No source gives any of these. In the app they are **our choices**, tuned by meas
 - the croak texture as a signal process (the makers got croak from older performers)
 
 ## How this maps to the app
-The films cast performers; an app has only your voice. So each layer is your own take, pitch-shifted with its duration kept and its formants moved separately (phase vocoder with identity phase locking plus a cepstral envelope, written from scratch in `dsp.js`).
+The films cast performers; an app has only your voice. So each layer is your own take, pitch-shifted with its duration kept and its formants moved separately (phase vocoder with identity phase locking plus a cepstral envelope, written from scratch in `dsp.js`; 87.5 % frame overlap and peak picking over +-2 bins to keep it from sounding phasey).
 
 | App part | Follows | Values |
 |---|---|---|
-| Dry voice in front, untouched apart from a 70 Hz high-pass | §1, §2 "actor heard first" | Our choice: dry at full level, layers below it |
-| Older voices: two copies aimed at an older woman's pitch (about 175 Hz), formants up for a male input, slightly down for a female one, panned a little apart | §2 | **Our choice**: interval set from your detected pitch (e.g. +6 and +4 st for a 122 Hz voice), formant +2.2 / +1.0 st (male input) |
-| Croak: vocal-fry style roughness, the older voices gated by an irregular 30-75 Hz pulse train | §2 "croaky", "crackly" | **Our choice** (the films used performers) |
-| Low voice: pitched-down double | §6 | -5 st for a male voice (Prophecy's figure), lower for a higher voice; formants -2 to -3 st (**our choice**) |
+| Lead (your voice) in front, centre and dry: rumble filter, low-mid cleanup (-3 dB at 280 Hz), a firm compressor (5:1, 2 ms attack, 60 ms release) with 6 dB makeup, a 3.2 kHz clarity lift, a dynamic de-esser around 7 kHz; one **Lead** level control | §1, §2 "actor heard first" | **The owner's call** (replaces the earlier "lead untouched apart from a high-pass"). The lead stays a performance; the chain only holds it steady and clear on top of the layers |
+| Older voices: two copies aimed at an older woman's pitch (about 175 Hz), each a different "person": A small and bright (formant +4 st for a male input, +2.2 for a female one, breathy), B larger and darker (formant 0 / -3 st, nasal 900 Hz peak, dark top); panned apart | §2 | **Our choice**: interval set from your detected pitch (e.g. +8 and +6 st for a 108 Hz voice) |
+| Each layer moves on its own: slow pitch drift, vibrato, jitter and shimmer (older voices 14-20 cents drift, 9-16 cents vibrato, 0.9-1.4 % jitter; low voice less), and its own small offset inside the fusion window (4-16 ms) | §5 "one voice" from many people | **Our choice**, so the layers stop sounding like copies of you |
+| Croak and crackle: vocal-fry style gating (irregular 30-75 Hz pulses with period doubling) plus sparse pops whose height follows the voice, so silence stays silent | §2 "croaky", "crackly" | **Our choice** (the films used performers) |
+| Low voice: pitched-down double, chesty | §6 | -5 st for a male voice (Prophecy's figure), lower for a higher voice; formants -4 to -4.5 st (**our choice**) |
 | Whisper: random-phase resynthesis of the older voice, high-passed | §6 (Prophecy's airy whispers), §2 "witchy bubbles" | **Our choice** for level and filter |
-| Sub: your voice two octaves down, only below about 110 Hz kept, driven, then through a generated resonant-room response (seven low modes, 38-126 Hz) | §3 | **Our choice** for modes, drive and level; capped by its own limiter |
-| Sync: tight (layers 3-12 ms behind, inside the fusion window, faster compressor attack) to late (voices 150-300 ms behind and drifting; the sub stays on time, so bass comes first) | §4 | **Our choice** of times |
+| Sub: your voice taken down to about 42 Hz (one to two octaves, depending on your pitch), only below about 110 Hz kept, driven, through a short generated resonant-room response (seven low modes, 38-126 Hz), plus its own 60-180 Hz harmonics so phones still carry it, gated by your voice so it starts and stops with the words | §3 | **Our choice** for interval, modes, harmonics, gate and level; capped by its own limiter |
+| Aggression: vocal-effort processing on the older voices and the low voice (not on the lead, not on the sub): flatter spectral tilt and a lift centred on 2 kHz, a band-limited rasp, harder compression, sharper word onsets, more level, and +1 st on the older voices from 50 % up (shouting raises pitch) | §4 "thunderous", "percussive and immediate"; §6 "very sharp and short", "like a weapon" | **Our choice**: no maker describes processing for this; the makers describe the result. Default 65 % |
+| Sync: tight (layers 4-16 ms behind, inside the fusion window, faster compressor attack) to late (voices 150-300 ms behind and drifting; the sub stays on time, so bass comes first) | §4 | **Our choice** of times |
+| Layers vs lead: one control for the whole crowd, -24 (off) to +12 dB; the layers are carved 6-9 dB (more as aggression rises) around 3.6 kHz so the lead's consonants stay clear | §5 | **Our choice** |
 | Drive and compression on the layer bus, then a glue compressor on everything | §5 | **Our choice** |
-| Room: small, dark, 0.45 s generated space, low by default | none for Part One | **Our choice**; no delay or echo anywhere (owner's instruction) |
+| Room: small, dark, 0.45 s generated space on the layers, low by default | none for Part One | **Our choice**; no delay or echo anywhere (owner's instruction) |
 | Output: limiter plus a soft ceiling at -1 dBFS | none | Our choice, to protect phone speakers |
 
 Not built: syllable-level level rides (§5) and the "air sucked out" moment (§7). Both depend on a performance and a picture.

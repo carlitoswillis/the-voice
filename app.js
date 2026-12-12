@@ -68,8 +68,7 @@
         let i = 0;
         const step = () => {
           const j = jobs[i];
-          const r = D.pitchShift(input.samples, input.sampleRate, j.semis, { formant: j.formant, whisper: !!j.whisper, keepEnvelope: j.keepEnvelope !== false, seed: j.seed });
-          state.cache.set(j.key, { voiced: r.voiced, whisper: r.whisper, croak: j.croak ? D.croak(r.voiced, input.sampleRate, j.seed) : null });
+          state.cache.set(j.key, D.renderJob(input.samples, input.sampleRate, j));
           onEach(++i, jobs.length);
           if (i < jobs.length) setTimeout(step, 0); else resolve();
         };
@@ -371,14 +370,22 @@
   }
   function refreshReadouts() { Object.keys(inputs).forEach(syncInput); }
 
+  // True when the current settings need different pitch-shifted layers
+  // (pitch controls, or aggression crossing the point where the older
+  // voices are pushed up a semitone).
+  function planChanged() {
+    if (!state.input || !state.plan) return false;
+    const keys = (pl) => pl.jobs.map((j) => j.key).join(',');
+    return keys(E.planLayers(state.input.f0, state.params)) !== keys(state.plan);
+  }
+
   let offlineTimer = null;
   function onParam(c) {
     syncInput(c.id);
-    if (c.offline) {
+    if (!c.offline && state.graph) state.graph.set(state.params);
+    if (c.offline || planChanged()) {
       clearTimeout(offlineTimer);
       offlineTimer = setTimeout(updateLayers, 220);
-    } else if (state.graph) {
-      state.graph.set(state.params);
     }
     draw();
   }
@@ -405,8 +412,8 @@
   function applyPreset(id) {
     const p = E.PRESETS.find((x) => x.id === id);
     state.presetId = id;
-    const offlineChanged = E.CONTROLS.some((c) => c.offline && state.params[c.id] !== p.p[c.id]);
     state.params = { ...p.p };
+    const offlineChanged = planChanged();
     document.querySelectorAll('.preset').forEach((b) => b.classList.remove('edited'));
     markPresets();
     refreshReadouts();
@@ -456,7 +463,7 @@
     const plotW = W - padL - padR;
     const dur = duration();
     const t = E.syncTimes(state.params.sync);
-    const wet = state.fx ? state.params.mix / 100 : 0;
+    const wet = state.fx ? Math.min(1, E.db(state.params.blend, -24)) : 0;
     g2.font = '12px ' + getComputedStyle(document.body).fontFamily;
     g2.textBaseline = 'top';
     rows.forEach((r, i) => {

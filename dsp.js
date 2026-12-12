@@ -87,9 +87,9 @@
     const N = opt.fftSize || (sampleRate > 64000 ? 4096 : 2048);
     const half = N >> 1;
     const r = Math.pow(2, semitones / 12); // pitch ratio = stretch factor
-    // Synthesis hop: 75 % overlap, made denser for downward shifts so the
-    // analysis hop (Hs / r) never exceeds N / 4 (keeps phase estimates valid).
-    const Hs = Math.max(16, Math.round((N >> 2) * Math.min(1, r)));
+    // Synthesis hop: 87.5 % overlap (less phasiness than 75 %), made denser
+    // for downward shifts so the analysis hop (Hs / r) never exceeds N / 8.
+    const Hs = Math.max(16, Math.round((N >> 3) * Math.min(1, r)));
     const Ha = Hs / r;                     // analysis hop (fractional)
     const L = input.length;
     const random = rng(opt.seed || 12345);
@@ -183,8 +183,13 @@
         if (f === 0) {
           for (let k = 0; k <= half; k++) synPh[k] = ph[k];
         } else {
+          // Peaks: local maxima over +-2 bins, within 60 dB of the frame maximum.
           const peaks = [];
-          for (let k = 1; k < half; k++) if (mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) peaks.push(k);
+          const floor = maxMag * 1e-3;
+          for (let k = 2; k < half - 1; k++) {
+            const m = mag[k];
+            if (m > floor && m > mag[k - 1] && m >= mag[k + 1] && m > mag[k - 2] && m >= mag[k + 2]) peaks.push(k);
+          }
           if (peaks.length === 0) peaks.push(0);
           let p = 0;
           for (let k = 0; k <= half; k++) {
@@ -220,9 +225,9 @@
       for (let i = 0; i < N; i++) norm[outPos + i] += win[i] * win[i];
     }
 
-    // Overlap-add normalisation (Hann^2 at 75 % sums to 1.5 in steady state).
+    // Overlap-add normalisation (Hann^2 at 87.5 % sums to 3 in steady state).
     for (let i = 0; i < stretchLen; i++) {
-      const d = Math.max(norm[i], 0.75);
+      const d = Math.max(norm[i], 1.5);
       if (outV) outV[i] /= d;
       if (outW) outW[i] /= d;
     }
@@ -246,7 +251,7 @@
     return {
       voiced: outV ? resample(outV) : null,
       // Random phases add incoherently: x2 brings the whisper up to the voiced level.
-      whisper: outW ? scale(resample(outW), 2 * Math.sqrt((N >> 2) / Hs)) : null,
+      whisper: outW ? scale(resample(outW), 2 * Math.sqrt((N >> 3) / Hs)) : null,
     };
   }
 
@@ -333,23 +338,24 @@
   /**
    * croak(voiced, sampleRate, seed) -> Float32Array
    * Vocal-fry style roughness: the voice is gated by an irregular train of
-   * glottal-like pulses at 30-75 Hz with random spacing and height, so it
+   * glottal-like pulses at 30-75 Hz with random spacing and height, and every
+   * other pulse is weaker (period doubling, as in creaky voice), so it
    * rattles like a creaky older voice. RMS is matched to the input.
    */
   function croak(x, sr, seed) {
     const random = rng(seed || 777);
     const L = x.length, out = new Float32Array(L);
-    let n = 0;
+    let n = 0, odd = false;
     while (n < L) {
       const T = Math.round(sr * (0.013 + random() * 0.02));     // 13-33 ms
-      const amp = 0.45 + random() * 0.85;
-      const tau = T * (0.25 + random() * 0.2);
-      const rise = Math.max(1, Math.round(sr * 0.0008));
+      const amp = (0.35 + random() * 1.1) * (odd ? 0.25 + random() * 0.35 : 1);
+      const tau = T * (0.12 + random() * 0.16);
+      const rise = Math.max(1, Math.round(sr * 0.0006));
       for (let i = 0; i < T && n + i < L; i++) {
         const e = i < rise ? i / rise : Math.exp(-(i - rise) / tau);
-        out[n + i] = x[n + i] * (0.12 + amp * e);
+        out[n + i] = x[n + i] * (0.04 + amp * e);
       }
-      n += T;
+      n += T; odd = !odd;
     }
     let si = 0, so = 0;
     for (let i = 0; i < L; i++) { si += x[i] * x[i]; so += out[i] * out[i]; }
@@ -358,7 +364,101 @@
     return out;
   }
 
-  const api = { fft, pitchShift, syntheticVoice, analyseF0, croak };
+  // Envelope follower (peak, one-pole attack/release in ms).
+  function follow(x, sr, attMs, relMs) {
+    const a = Math.exp(-1 / (sr * attMs / 1000)), r = Math.exp(-1 / (sr * relMs / 1000));
+    const out = new Float32Array(x.length);
+    let e = 0;
+    for (let i = 0; i < x.length; i++) { const v = Math.abs(x[i]); e = v > e ? a * e + (1 - a) * v : r * e + (1 - r) * v; out[i] = e; }
+    return out;
+  }
+
+  /**
+   * crackle(voiced, sampleRate, seed) -> Float32Array
+   * Sparse, uneven pops and ticks (0.1-0.8 ms bursts, ~120-420 per second)
+   * whose height follows the voice's own envelope, so they sit inside the
+   * words and stop with them: under silence the output is exactly zero.
+   * RMS is matched to the input's.
+   */
+  function crackle(x, sr, seed) {
+    const random = rng((seed || 99) * 7 + 3);
+    const L = x.length, out = new Float32Array(L);
+    const env = follow(x, sr, 1, 25);
+    let peak = 0; for (let i = 0; i < L; i++) peak = Math.max(peak, env[i]);
+    if (peak <= 0) return out;
+    const lo = peak * 0.01, hi = peak * 0.06; // gate: closed below -40 dB, open above -24 dB re peak
+    let n = Math.round(random() * sr * 0.004);
+    while (n < L) {
+      const e = env[n];
+      const open = e <= lo ? 0 : e >= hi ? 1 : (e - lo) / (hi - lo);
+      if (open > 0) {
+        const len = Math.round(sr * (0.0001 + random() * 0.0007));
+        const tau = len * 0.35, h = e * open * Math.pow(random(), 1.8) * (random() < 0.5 ? -1 : 1);
+        for (let i = 0; i < len && n + i < L; i++) out[n + i] += h * Math.exp(-i / tau) * (random() * 2 - 1);
+      }
+      const rate = 120 + 300 * open;                    // pops per second
+      n += 1 + Math.round(-Math.log(1 - random() * 0.999) * sr / rate);
+    }
+    let si = 0, so = 0;
+    for (let i = 0; i < L; i++) { si += x[i] * x[i]; so += out[i] * out[i]; }
+    const g = so > 0 ? Math.sqrt(si / so) : 0;
+    for (let i = 0; i < L; i++) out[i] *= g;
+    return out;
+  }
+
+  /**
+   * humanize(arrays, sampleRate, opts) -> arrays (new Float32Arrays)
+   * Gives a layer its own small, independent pitch movement so it stops
+   * sounding like a copy: slow drift, vibrato and jitter are applied as a
+   * smooth time-varying read offset (pitch deviation = rate of change of the
+   * offset, a few ms at most, zero mean), shimmer as fast random level
+   * changes. The same curve is applied to every array passed, so a layer's
+   * versions stay aligned. Length is unchanged.
+   * opts: { seed, driftCents, vibratoHz, vibratoCents, jitterPct, shimmerDb }
+   */
+  function humanize(arrays, sr, opts) {
+    const o = opts || {}, random = rng((o.seed || 5) * 13 + 1);
+    const L = arrays[0].length;
+    const comps = [];                       // read offset in samples = sum of sines
+    const add = (hz, devRatio) => comps.push({ w: TWO_PI * hz / sr, a: devRatio * sr / (TWO_PI * hz), ph: random() * TWO_PI });
+    const c2r = (c) => Math.pow(2, c / 1200) - 1;
+    for (let i = 0; i < 3; i++) if (o.driftCents) add(0.12 + random() * 0.45, c2r(o.driftCents) / Math.sqrt(3));
+    if (o.vibratoHz && o.vibratoCents) add(o.vibratoHz * (0.95 + random() * 0.1), c2r(o.vibratoCents));
+    for (let i = 0; i < 8; i++) if (o.jitterPct) add(14 + random() * 32, (o.jitterPct / 100) / Math.sqrt(8));
+    const sh = [];
+    for (let i = 0; i < 6; i++) if (o.shimmerDb) sh.push({ w: TWO_PI * (9 + random() * 30) / sr, ph: random() * TWO_PI });
+    const shAmt = (o.shimmerDb || 0) / 20 * Math.LN10 / Math.sqrt(Math.max(1, sh.length) / 2);
+    return arrays.map((x) => {
+      if (!x) return x;
+      const out = new Float32Array(L);
+      for (let n = 0; n < L; n++) {
+        let d = 0; for (let k = 0; k < comps.length; k++) d += comps[k].a * Math.sin(comps[k].w * n + comps[k].ph);
+        let s = 0; for (let k = 0; k < sh.length; k++) s += Math.sin(sh[k].w * n + sh[k].ph);
+        const pos = n + d, i = Math.floor(pos), t = pos - i;
+        const y0 = x[i - 1] || 0, y1 = x[i] || 0, y2 = x[i + 1] || 0, y3 = x[i + 2] || 0;
+        const c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+        out[n] = (((c3 * t + c2) * t + c1) * t + y1) * Math.exp(shAmt * s);
+      }
+      return out;
+    });
+  }
+
+  /**
+   * renderJob(samples, sampleRate, job) -> { voiced, whisper, croak, crackle }
+   * One layer render, shared by the worker and the main-thread fallback.
+   */
+  function renderJob(samples, sr, job) {
+    const r = pitchShift(samples, sr, job.semis, { formant: job.formant, whisper: !!job.whisper, keepEnvelope: job.keepEnvelope !== false, seed: job.seed });
+    let voiced = r.voiced, whisper = r.whisper;
+    if (job.human) [voiced, whisper] = humanize([voiced, whisper], sr, { seed: job.seed, ...job.human });
+    return {
+      voiced, whisper,
+      croak: job.croak ? croak(voiced, sr, job.seed || 777) : null,
+      crackle: job.croak ? crackle(voiced, sr, job.seed) : null,
+    };
+  }
+
+  const api = { fft, pitchShift, syntheticVoice, analyseF0, croak, crackle, humanize, follow, renderJob };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.VoiceDSP = api;
 })(typeof self !== 'undefined' ? self : this);

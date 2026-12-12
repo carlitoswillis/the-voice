@@ -1,6 +1,6 @@
 # The Voice
 
-A small browser tool that puts older voices, a pitched-down double and a room-shaking sub under your own voice. It is static, plain HTML/CSS/JS on the Web Audio API, with no dependencies and nothing uploaded. Background and sources: [RESEARCH.md](RESEARCH.md).
+A small browser tool that puts a yelling crowd of older voices, a pitched-down double and a room-shaking sub under your own voice. It is static, plain HTML/CSS/JS on the Web Audio API, with no dependencies and nothing uploaded. Background and sources: [RESEARCH.md](RESEARCH.md).
 
 ## Run it locally
 
@@ -17,7 +17,7 @@ Every path is relative, so the folder also works from a subpath such as `https:/
 
 1. **Record** (mic) or **Load a clip** (wav, mp3, m4a; up to 60 s). Short spoken commands work best. **Use a test voice** loads a synthetic buzz, good only for checking that sound comes out.
 2. Press play. **Effect / Dry** compares the two. Tap the layer view to move the playhead. Space bar plays and pauses.
-3. Pick a preset or move the controls. Level, croak, sync, drive, room, mix and output change live. Pitch, formant and low pitch re-render the layers in the background, which takes a fraction of a second per few seconds of audio.
+3. Pick a preset or move the controls. Levels, aggression, croak, sync, drive, room, lead, layers and output change live. Pitch, formant and low pitch re-render the layers in the background (about a second per few seconds of audio), and so does aggression when it crosses 50 %, where the older voices go up a semitone.
 4. **Export WAV** renders 24-bit stereo at the clip's sample rate, the same length as the input.
 
 The pitch controls are offsets. The older voices aim at about 175 Hz and the low voice at a deep male range, both measured from your voice, so a high or a low voice both get sensible intervals. The readouts show the actual interval.
@@ -41,6 +41,6 @@ iPhone notes: sound starts only after a tap (the app creates its audio engine on
 - `index.html`, `style.css`: page and layout
 - `app.js`: UI, recording, playback, export
 - `engine.js`: the signal chain (one graph for live playback and export), presets, WAV encoder
-- `dsp.js`: phase-vocoder pitch shift with formant control, pitch detection, croak texture
+- `dsp.js`: phase-vocoder pitch shift with formant control, pitch detection, croak and crackle textures, per-layer pitch movement
 - `worker.js`: runs `dsp.js` off the main thread
 - `research/`: long-form research notes; `RESEARCH.md` is the summary
