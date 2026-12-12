@@ -1,0 +1,338 @@
+/*
+ * engine.js: the signal chain (see RESEARCH.md, "How this maps to the app").
+ *
+ * Pitch/formant layers are rendered once per setting by dsp.js (in a worker).
+ * Everything else is a Web Audio graph, built by the same function for live
+ * playback (AudioContext, controls move in real time) and for export
+ * (OfflineAudioContext), so the exported WAV matches what you hear.
+ */
+(function (root) {
+  'use strict';
+
+  // ---------- controls ----------
+  // Levels are dB relative to the dry voice; the minimum means off.
+  const CONTROLS = [
+    { id: 'elder', group: 'Layers', label: 'Older voices', min: -40, max: 0, step: 0.5, unit: 'dB', color: 'elder' },
+    { id: 'low', group: 'Layers', label: 'Low voice', min: -40, max: 0, step: 0.5, unit: 'dB', color: 'low' },
+    { id: 'whisper', group: 'Layers', label: 'Whisper', min: -40, max: 0, step: 0.5, unit: 'dB', color: 'whisper' },
+    { id: 'sub', group: 'Layers', label: 'Sub', min: -40, max: 0, step: 0.5, unit: 'dB', color: 'sub' },
+    { id: 'pitch', group: 'Voice', label: 'Older pitch', min: -6, max: 6, step: 1, unit: 'st', offline: true },
+    { id: 'age', group: 'Voice', label: 'Formant / age', min: -4, max: 4, step: 0.5, unit: 'st', offline: true },
+    { id: 'lowPitch', group: 'Voice', label: 'Low pitch', min: -6, max: 4, step: 1, unit: 'st', offline: true },
+    { id: 'croak', group: 'Voice', label: 'Croak', min: 0, max: 100, step: 1, unit: '%' },
+    { id: 'sync', group: 'Glue', label: 'Sync', min: 0, max: 100, step: 1, unit: '', lo: 'late', hi: 'tight' },
+    { id: 'drive', group: 'Glue', label: 'Drive', min: 0, max: 100, step: 1, unit: '%' },
+    { id: 'room', group: 'Glue', label: 'Room', min: 0, max: 100, step: 1, unit: '%' },
+    { id: 'mix', group: 'Output', label: 'Dry / wet', min: 0, max: 100, step: 1, unit: '%' },
+    { id: 'output', group: 'Output', label: 'Output', min: -24, max: 6, step: 0.5, unit: 'dB' },
+  ];
+
+  const BASE = { elder: -5, low: -9, whisper: -22, sub: -6, pitch: 0, age: 0, lowPitch: 0, croak: 45, sync: 88, drive: 38, room: 14, mix: 100, output: 0 };
+  const PRESETS = [
+    { id: 'default', name: 'Default', note: 'Layered, close, in step', p: { ...BASE } },
+    { id: 'thunder', name: 'Tight and thunderous', note: 'Locked layers, heavy floor', p: { ...BASE, elder: -4, low: -6, sub: -2, croak: 35, sync: 100, drive: 60, room: 10 } },
+    { id: 'late', name: 'Late, bass first', note: 'Rumble on time, voices trail', p: { ...BASE, elder: -9, low: -14, whisper: -26, sub: -1, croak: 55, sync: 0, drive: 25, room: 18 } },
+    { id: 'whisper', name: 'Whispered', note: 'Breath around the words', p: { ...BASE, elder: -11, low: -20, whisper: -7, sub: -16, croak: 25, sync: 80, drive: 15, room: 24 } },
+    { id: 'lowmale', name: 'Low male', note: 'A deep double under you', p: { ...BASE, elder: -18, low: -3, whisper: -30, sub: -5, croak: 20, sync: 92, drive: 45, room: 12 } },
+  ];
+
+  const CEILING = 0.891;  // -1 dBFS
+  const MAX_SECONDS = 60;
+  const db = (v, min) => (v <= (min == null ? -40 : min) ? 0 : Math.pow(10, v / 20));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  // ---------- input ----------
+  function prepareInput(audioBuffer) {
+    const sr = audioBuffer.sampleRate;
+    const L = Math.min(audioBuffer.length, Math.round(sr * MAX_SECONDS));
+    const mono = new Float32Array(L);
+    for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
+      const d = audioBuffer.getChannelData(c);
+      for (let i = 0; i < L; i++) mono[i] += d[i] / audioBuffer.numberOfChannels;
+    }
+    const f0 = root.VoiceDSP.analyseF0(mono, sr).median;
+    return { samples: normalise(mono), sampleRate: sr, trimmed: audioBuffer.length > L, f0 };
+  }
+
+  // Remove DC, peak to -3 dBFS but never louder than -18 dBFS RMS.
+  function normalise(x) {
+    let mean = 0;
+    for (let i = 0; i < x.length; i++) mean += x[i];
+    mean /= x.length || 1;
+    let peak = 0, sum = 0;
+    for (let i = 0; i < x.length; i++) { x[i] -= mean; peak = Math.max(peak, Math.abs(x[i])); sum += x[i] * x[i]; }
+    const rms = Math.sqrt(sum / (x.length || 1));
+    if (peak < 1e-6) return x;
+    const g = Math.min(0.708 / peak, 0.126 / rms);
+    for (let i = 0; i < x.length; i++) x[i] *= g;
+    return x;
+  }
+
+  // ---------- layer plan ----------
+  // The intervals adapt to the input's own pitch: the older voices aim at an
+  // older woman's speaking pitch (~175 Hz), the low voice at a deep male one
+  // (at least 5 semitones down). Our choice; no maker states pitch amounts.
+  function autoShifts(f0) {
+    const f = f0 > 0 ? f0 : 140;
+    const elder = clamp(Math.round(12 * Math.log2(175 / f)), -4, 9);
+    const low = clamp(Math.round(12 * Math.log2(92 / f)), -12, -5);
+    const male = f < 155;
+    return { elder, low, elderFormant: male ? 2.2 : -0.5, lowFormant: male ? -2 : -3 };
+  }
+
+  function planLayers(f0, p) {
+    const a = autoShifts(f0);
+    const eSemis = clamp(a.elder + p.pitch, -12, 12);
+    const eForm = a.elderFormant + p.age;
+    const lSemis = clamp(a.low + p.lowPitch, -14, 4);
+    const r = (st) => Math.round(Math.pow(2, st / 12) * 1000) / 1000;
+    const jobs = [
+      { name: 'elderA', semis: eSemis, formant: r(eForm), whisper: true, croak: true, seed: 11 },
+      { name: 'elderB', semis: eSemis - 2, formant: r(eForm - 1.2), croak: true, seed: 23 },
+      { name: 'low', semis: lSemis, formant: r(a.lowFormant), seed: 37 },
+      { name: 'sub', semis: -24, keepEnvelope: false, seed: 41 },
+    ];
+    jobs.forEach((j) => { j.key = [j.name, j.semis, j.formant, j.keepEnvelope === false ? 't' : 'f'].join('|'); });
+    return { jobs, shifts: { elder: eSemis, elderB: eSemis - 2, low: lSemis, sub: -24, elderFormant: eForm, lowFormant: a.lowFormant } };
+  }
+
+  // Sync: 100 = tight (layers fuse with the dry voice, under 15 ms),
+  // 0 = late and loose (voices trail by up to ~0.3 s and drift; the sub stays
+  // on time, so the bass arrives first).
+  function syncTimes(sync) {
+    const u = Math.pow(1 - sync / 100, 2);
+    const lerp = (a, b) => a + (b - a) * u;
+    return {
+      elderA: lerp(0.006, 0.21), elderB: lerp(0.010, 0.26), low: lerp(0.003, 0.15), whisper: lerp(0.012, 0.30),
+      wobble: (1 - sync / 100) * 0.003,
+      attack: lerp(0.002, 0.03),
+    };
+  }
+
+  // ---------- generated impulse responses (original) ----------
+  function smallRoomIR(ctx) {
+    // ~0.45 s dense, dark decay with no discrete reflections: space, not echo.
+    const sr = ctx.sampleRate, L = Math.round(sr * 0.45);
+    const b = ctx.createBuffer(2, L, sr);
+    for (let c = 0; c < 2; c++) {
+      let s = 1234 + c * 977;
+      const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) / 4294967296) * 2 - 1; };
+      const d = b.getChannelData(c);
+      let lp = 0;
+      for (let n = 0; n < L; n++) {
+        const t = n / sr;
+        lp += (0.55 - 0.4 * Math.min(1, t / 0.4)) * (rnd() - lp);
+        d[n] = lp * Math.exp(-t / 0.09) * Math.min(1, t / 0.004);
+      }
+    }
+    return b;
+  }
+
+  function resonantRoomIR(ctx) {
+    // Stand-in for a subwoofer played into a resonant room and re-recorded:
+    // direct sound plus a handful of decaying low room modes.
+    const sr = ctx.sampleRate, L = Math.round(sr * 0.4);
+    const b = ctx.createBuffer(2, L, sr);
+    const modes = [38, 47, 57, 69, 84, 103, 126];
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c);
+      modes.forEach((f, i) => {
+        const ph = (i * 1.7 + c * 0.9) % (Math.PI * 2);
+        const decay = 0.05 + 0.02 * ((i + c) % 3);
+        const w = 2 * Math.PI * f / sr;
+        // A decaying sine of amplitude A peaks at about A * decay * sr / 2 at
+        // its own frequency; scale so each mode lifts its band by ~+6 dB.
+        const A = 2 / (decay * sr);
+        for (let n = 0; n < L; n++) d[n] += A * Math.sin(w * n + ph) * Math.exp(-n / sr / decay);
+      });
+      d[0] += 1;
+    }
+    return b;
+  }
+
+  function curve(fn, n) { const c = new Float32Array(n || 2048); for (let i = 0; i < c.length; i++) c[i] = fn((i / (c.length - 1)) * 2 - 1); return c; }
+  // Slightly asymmetric tanh: tape/tube-like even harmonics.
+  const driveCurve = (k) => { const nrm = Math.tanh(k * 1.1); return curve((x) => Math.tanh(k * (x + 0.1 * x * x)) / nrm, 4096); };
+  const ceilingCurve = () => curve((x) => {
+    const a = Math.abs(x), knee = 0.75;
+    const y = a <= knee ? a : knee + (CEILING - knee) * Math.tanh((a - knee) / (CEILING - knee));
+    return Math.sign(x) * Math.min(y, CEILING);
+  }, 8192);
+
+  // ---------- the graph ----------
+  /**
+   * buildGraph(ctx, layers, destination) -> { set(p, opts), start(offset, when), stop(), setMode(fx) }
+   * layers: { dry, elderA:{voiced,croak,whisper}, elderB:{voiced,croak}, low:{voiced}, sub:{voiced} } Float32Arrays.
+   */
+  function buildGraph(ctx, layers, destination) {
+    const sr = layers.sampleRate;
+    const toBuf = (data) => { const b = ctx.createBuffer(1, data.length, sr); b.copyToChannel(data, 0); return b; };
+    const G = (v) => { const g = ctx.createGain(); g.gain.value = v == null ? 1 : v; return g; };
+    const F = (type, f, q, gain) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q != null) b.Q.value = q; if (gain != null) b.gain.value = gain; return b; };
+    const chain = (...n) => { for (let i = 0; i < n.length - 1; i++) n[i].connect(n[i + 1]); return n[n.length - 1]; };
+    const comp = (th, ratio, knee, att, rel) => { const c = ctx.createDynamicsCompressor(); c.threshold.value = th; c.ratio.value = ratio; c.knee.value = knee; c.attack.value = att; c.release.value = rel; return c; };
+
+    const bufs = {
+      dry: toBuf(layers.dry),
+      eAv: toBuf(layers.elderA.voiced), eAc: toBuf(layers.elderA.croak), eAw: toBuf(layers.elderA.whisper),
+      eBv: toBuf(layers.elderB.voiced), eBc: toBuf(layers.elderB.croak),
+      low: toBuf(layers.low.voiced), sub: toBuf(layers.sub.voiced),
+    };
+    const ins = {}; Object.keys(bufs).forEach((k) => { ins[k] = G(1); });
+
+    // Busses
+    const glueBus = G(1), wetBus = G(1), layerBus = G(1), cleanBus = G(1), roomSend = G(1);
+    const dryGain = G(1), wetGain = G(1);
+
+    // 1. Dry voice: in front, untouched apart from a rumble filter.
+    const dryTone = chain(ins.dry, F('highpass', 70, 0.7));
+    chain(dryTone, dryGain, glueBus);
+    const dryToRoom = G(0.3); chain(dryTone, dryToRoom, roomSend);
+
+    // 2. Older voices A and B: smooth + croaked crossfade, tone, sync delay, pan.
+    const lfo = (rate, delayNode, depthGain) => { const o = ctx.createOscillator(); o.frequency.value = rate; o.connect(depthGain).connect(delayNode.delayTime); o.start(0); return o; };
+    const mkDelay = () => ctx.createDelay(1);
+    const elder = (v, c, pan, rate) => {
+      const gv = G(1), gc = G(0), sum = G(1);
+      ins[v].connect(gv).connect(sum); ins[c].connect(gc).connect(sum);
+      const d = mkDelay(), wob = G(0); lfo(rate, d, wob);
+      const p = ctx.createStereoPanner(); p.pan.value = pan;
+      const lvl = G(0);
+      chain(sum, F('highpass', 140, 0.7), F('peaking', 2600, 0.8, 2.5), F('lowpass', 8500, 0.7), d, p, lvl, layerBus);
+      return { gv, gc, d, wob, lvl };
+    };
+    const eA = elder('eAv', 'eAc', -0.28, 0.31);
+    const eB = elder('eBv', 'eBc', 0.28, 0.43);
+
+    // 3. Whisper: breathy copy of A, kept out of the drive.
+    const wD = mkDelay(), wWob = G(0); lfo(0.23, wD, wWob);
+    const wLvl = G(0);
+    chain(ins.eAw, F('highpass', 900, 0.6), F('lowpass', 9000, 0.6), wD, wLvl, cleanBus);
+
+    // 4. Low voice: the pitched-down double, centre.
+    const lD = mkDelay(), lWob = G(0); lfo(0.19, lD, lWob);
+    const lLvl = G(0);
+    chain(ins.low, F('highpass', 55, 0.7), F('lowpass', 6000, 0.7), lD, lLvl, layerBus);
+
+    // 5. Drive + compression glue the layers into one voice.
+    const driveIn = G(1), shaper = ctx.createWaveShaper(); shaper.oversample = '4x';
+    const driveOut = G(1);
+    const layerComp = comp(-26, 4, 6, 0.004, 0.14);
+    const layersOut = chain(layerBus, driveIn, shaper, driveOut, F('lowpass', 9000, 0.6), layerComp, G(1.6));
+    layersOut.connect(wetBus); cleanBus.connect(wetBus);
+    const layersToRoom = G(1); layersOut.connect(layersToRoom).connect(roomSend);
+
+    // 6. Sub: two octaves down, only the sub kept, driven into a resonant room,
+    //    then capped by its own limiter so it cannot eat the headroom.
+    const subDrive = G(4), subShaper = ctx.createWaveShaper(); subShaper.curve = driveCurve(2.2); subShaper.oversample = '2x';
+    const subRoom = ctx.createConvolver(); subRoom.normalize = false; subRoom.buffer = resonantRoomIR(ctx);
+    const subLvl = G(0);
+    chain(ins.sub, F('lowpass', 110, 0.7), F('lowpass', 110, 0.7), subDrive, subShaper,
+      subRoom, F('lowpass', 320, 0.7), F('highpass', 36, 0.7), F('highpass', 36, 0.7), comp(-20, 20, 0, 0.003, 0.06), G(0.75), subLvl, wetBus);
+
+    // 7. Room: small and dark, low in the mix.
+    const room = ctx.createConvolver(); room.buffer = smallRoomIR(ctx);
+    const roomLvl = G(0);
+    chain(roomSend, F('highpass', 250, 0.7), room, roomLvl, wetBus);
+
+    // 8. Glue, output, safety.
+    chain(wetBus, wetGain, glueBus);
+    const glue = comp(-20, 2.5, 8, 0.008, 0.2);
+    const outGain = G(1);
+    const limiter = comp(-6, 20, 0, 0.001, 0.12);
+    const ceiling = ctx.createWaveShaper(); ceiling.curve = ceilingCurve();
+    chain(glueBus, glue, G(0.6), outGain, limiter, G(1.0), ceiling, destination);
+
+    let fx = true, last = null, sources = [];
+    const now = () => ctx.currentTime;
+    function setParam(param, v, smooth) {
+      if (smooth) param.setTargetAtTime(v, now(), 0.03);
+      else param.value = v;
+    }
+
+    function set(p, opts) {
+      last = p;
+      const s = !(opts && opts.immediate);
+      const t = syncTimes(p.sync);
+      const c = p.croak / 100;
+      [eA, eB].forEach((e, i) => {
+        setParam(e.gv.gain, Math.cos(c * Math.PI / 2 * 0.9), s);
+        setParam(e.gc.gain, Math.sin(c * Math.PI / 2) * 1.1, s);
+        setParam(e.d.delayTime, i ? t.elderB : t.elderA, s);
+        setParam(e.wob.gain, t.wobble * (i ? 0.8 : 1), s);
+        setParam(e.lvl.gain, db(p.elder) * (i ? 0.7 : 1), s);
+      });
+      setParam(wD.delayTime, t.whisper, s); setParam(wWob.gain, t.wobble, s);
+      setParam(wLvl.gain, db(p.whisper) * 1.4, s);
+      setParam(lD.delayTime, t.low, s); setParam(lWob.gain, t.wobble * 0.6, s);
+      setParam(lLvl.gain, db(p.low), s);
+      setParam(subLvl.gain, db(p.sub), s);
+      // Drive: curve changes are instant; small zipper risk only while dragging.
+      const d = p.drive / 100;
+      shaper.curve = driveCurve(1 + d * 6);
+      setParam(driveIn.gain, 0.8 + d * 1.2, s);
+      setParam(driveOut.gain, 1 / (1 + d * 0.9), s);
+      setParam(layerComp.attack, t.attack, s);
+      setParam(roomLvl.gain, Math.pow(p.room / 100, 1.5) * 0.9, s);
+      setParam(wetGain.gain, fx ? p.mix / 100 : 0, s);
+      setParam(outGain.gain, db(p.output, -99), s);
+    }
+
+    function setMode(isFx) { fx = isFx; if (last) set(last); }
+
+    function start(offset, when) {
+      stop();
+      const at = when == null ? now() : when;
+      sources = Object.keys(bufs).map((k) => {
+        const s = ctx.createBufferSource(); s.buffer = bufs[k]; s.connect(ins[k]);
+        s.start(at, offset || 0);
+        return s;
+      });
+      return sources[0];
+    }
+    function setLoop(on) { sources.forEach((s) => { s.loop = on; }); }
+    function stop() { sources.forEach((s) => { try { s.stop(); } catch (e) { /* not started */ } s.disconnect(); }); sources = []; }
+
+    return { set, setMode, start, stop, setLoop };
+  }
+
+  async function renderOffline(layers, p) {
+    const L = layers.dry.length, sr = layers.sampleRate;
+    const ctx = new OfflineAudioContext(2, L, sr);
+    const fade = ctx.createGain();
+    fade.connect(ctx.destination);
+    const end = L / sr;
+    fade.gain.setValueAtTime(1, Math.max(0, end - 0.02));
+    fade.gain.linearRampToValueAtTime(0, end);
+    const g = buildGraph(ctx, layers, fade);
+    g.set(p, { immediate: true });
+    g.start(0, 0);
+    return ctx.startRendering();
+  }
+
+  // ---------- WAV export (24-bit PCM) ----------
+  function encodeWav(audioBuffer) {
+    const ch = audioBuffer.numberOfChannels, L = audioBuffer.length, sr = audioBuffer.sampleRate;
+    const bytes = 3, dataLen = L * ch * bytes;
+    const buf = new ArrayBuffer(44 + dataLen), v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + dataLen, true); str(8, 'WAVE');
+    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * ch * bytes, true); v.setUint16(32, ch * bytes, true); v.setUint16(34, 24, true);
+    str(36, 'data'); v.setUint32(40, dataLen, true);
+    const chans = []; for (let c = 0; c < ch; c++) chans.push(audioBuffer.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < L; i++) {
+      for (let c = 0; c < ch; c++) {
+        const s = Math.max(-1, Math.min(1, chans[c][i]));
+        let x = Math.round(s * 8388607);
+        if (x < 0) x += 16777216;
+        v.setUint8(o, x & 255); v.setUint8(o + 1, (x >> 8) & 255); v.setUint8(o + 2, (x >> 16) & 255);
+        o += 3;
+      }
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+
+  root.VoiceEngine = { resonantRoomIR, smallRoomIR, CONTROLS, PRESETS, CEILING, MAX_SECONDS, prepareInput, normalise, planLayers, autoShifts, syncTimes, buildGraph, renderOffline, encodeWav, db };
+})(typeof self !== 'undefined' ? self : this);

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#24282c">
+<title>The Voice</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2324282c'/%3E%3Cpath d='M7 10h18' stroke='%23e6e2d8' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M7 16h14M7 21h10' stroke='%23c49a62' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <h1>The Voice</h1>
+    <p class="lede">Your voice stays in front. Older voices, a low double and a rumble that shakes the room move underneath it, all made from your own take.</p>
+  </header>
+
+  <main class="workspace">
+    <section class="stage" aria-label="Source and playback">
+      <div class="sources">
+        <button type="button" class="btn btn-primary" id="recordBtn"><span class="dot" aria-hidden="true"></span><span class="label">Record</span></button>
+        <label class="btn" id="loadLabel">
+          <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.aif,.aiff,.ogg,.flac" class="visually-hidden">
+          Load a clip
+        </label>
+        <button type="button" class="btn btn-quiet" id="demoBtn">Use a test voice</button>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite">Record a short spoken line, or load a clip (wav, mp3, m4a, up to a minute).</p>
+      <div class="progress" id="progress" hidden><span id="progressBar"></span></div>
+
+      <div class="strata" id="strata">
+        <canvas id="strataCanvas" aria-label="Layers over time. Tap to move the playhead."></canvas>
+      </div>
+
+      <div class="transport" id="transport">
+        <button type="button" class="btn btn-primary play" id="playBtn" disabled aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+        <div class="ab" role="radiogroup" aria-label="Compare">
+          <button type="button" role="radio" aria-checked="true" id="abFx" class="seg on">Effect</button>
+          <button type="button" role="radio" aria-checked="false" id="abDry" class="seg">Dry</button>
+        </div>
+        <button type="button" class="btn btn-quiet toggle" id="loopBtn" aria-pressed="true">Loop</button>
+        <span class="time" id="time">0:00.0</span>
+        <button type="button" class="btn" id="exportBtn" disabled>Export WAV</button>
+      </div>
+    </section>
+
+    <aside class="desk" aria-label="Controls">
+      <div class="presets" role="radiogroup" aria-label="Presets" id="presets"></div>
+      <div id="groups"></div>
+      <p class="hint" id="hint">Pitch controls offset intervals that follow your own voice. Double-click a control name (double-tap on a phone) to return it to the preset.</p>
+    </aside>
+  </main>
+
+  <footer class="colophon">
+    <p>Runs in your browser; nothing is uploaded. Output never goes above -1 dBFS. How it is built and what it is based on: <a href="RESEARCH.md">RESEARCH.md</a>.</p>
+  </footer>
+</div>
+<script src="dsp.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
