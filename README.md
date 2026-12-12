@@ -15,12 +15,14 @@ Every path is relative, so the folder also works from a subpath such as `https:/
 
 ## Use
 
-1. **Record** (mic) or **Load a clip** (wav, mp3, m4a; up to 60 s). Short spoken commands work best. **Use a test voice** loads a synthetic buzz, good only for checking that sound comes out.
-2. Press play. **Effect / Dry** compares the two. Tap the layer view to move the playhead. Space bar plays and pauses.
-3. Pick a preset or move the controls. Levels, aggression, croak, sync, drive, room, lead, layers and output change live. Pitch, formant and low pitch re-render the layers in the background (about a second per few seconds of audio), and so does aggression when it crosses 50 %, where the older voices go up a semitone.
-4. **Export WAV** renders 24-bit stereo at the clip's sample rate, the same length as the input.
+1. **Record** (mic) or **Load a clip** (wav, mp3, m4a; up to 60 s). Short spoken commands work best. **Test voice** loads a synthetic buzz, good only for checking that sound comes out.
+2. Press play. **Effect / Dry** compares the two (Dry is the take as recorded). Tap the layer view to move the playhead. Space bar plays and pauses.
+3. **Intensity** scales the whole effect, from subtle to full. The default (70 %) is the tuned setting.
+4. **Save WAV** renders 24-bit stereo at the clip's sample rate, the same length as the input.
 
-The pitch controls are offsets. The older voices aim at about 175 Hz and the low voice at a deep male range, both measured from your voice, so a high or a low voice both get sensible intervals. The readouts show the actual interval.
+**Tweak** (closed by default; the page remembers whether you left it open) holds the producer controls: layer levels, layers vs lead, aggression, croak, the two pitch offsets, sync and room, plus **Reset to default**. The pitch offsets re-render the layers in the background (about a second per few seconds of audio), and so does aggression when it crosses 50 %, where the older voices go up a semitone. The older voices aim at about 175 Hz and the low voice at a deep male range, both measured from your voice; the readouts show the actual interval.
+
+Noisy takes: an input gate ahead of everything turns down the room tone and hiss between words (up to 28 dB, with look-ahead so word fronts and tails are kept), so the compression does not pull the noise up.
 
 ## Open it from a phone
 
@@ -40,7 +42,7 @@ iPhone notes: sound starts only after a tap (the app creates its audio engine on
 
 - `index.html`, `style.css`: page and layout
 - `app.js`: UI, recording, playback, export
-- `engine.js`: the signal chain (one graph for live playback and export), presets, WAV encoder
+- `engine.js`: input gate, the signal chain (one graph for live playback and export), the default setting and Intensity, WAV encoder
 - `dsp.js`: phase-vocoder pitch shift with formant control, pitch detection, croak and crackle textures, per-layer pitch movement
 - `worker.js`: runs `dsp.js` off the main thread
 - `research/`: long-form research notes; `RESEARCH.md` is the summary

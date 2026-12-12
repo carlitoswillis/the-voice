@@ -4,12 +4,13 @@
   const E = window.VoiceEngine, D = window.VoiceDSP;
   const $ = (id) => document.getElementById(id);
 
-  const LAYER_COLORS = { dry: '#e6e2d8', elder: '#c98f76', low: '#7f9db3', whisper: '#a9b896', sub: '#8a86b0' };
+  const LAYER_COLORS = { dry: '#e6e2d8', elder: '#c98f76', low: '#7f9db3', sub: '#8a86b0' };
+  const TWEAK_KEY = 'the-voice.tweak-open';
 
   const state = {
     ctx: null, input: null, layers: null, graph: null, graphOut: null,
     cache: new Map(), plan: null, version: 0,
-    params: { ...E.PRESETS[0].p }, presetId: 'default',
+    params: { ...E.DEFAULTS },
     playing: false, startedAt: 0, offset: 0, loop: true, fx: true,
     envs: null, recorder: null,
   };
@@ -102,7 +103,7 @@
         // Keep only what the current plan uses.
         const keep = new Set(plan.jobs.map((j) => j.key));
         [...state.cache.keys()].forEach((k) => { if (!keep.has(k)) state.cache.delete(k); });
-        state.layers = { sampleRate: state.input.sampleRate, dry: state.input.samples, elderA: by.elderA, elderB: by.elderB, low: by.low, sub: by.sub };
+        state.layers = { sampleRate: state.input.sampleRate, dry: state.input.samples, raw: state.input.raw, gateGain: state.input.gateGain, elderA: by.elderA, elderB: by.elderB, low: by.low, sub: by.sub };
         rebuildGraph();
         computeEnvs();
         refreshReadouts();
@@ -292,22 +293,18 @@
       const out = await E.renderOffline(state.layers, state.params);
       const url = URL.createObjectURL(E.encodeWav(out));
       const a = document.createElement('a');
-      a.href = url; a.download = `the-voice-${state.presetId || 'custom'}.wav`;
+      a.href = url; a.download = 'the-voice.wav';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      status(`Exported ${out.duration.toFixed(1)} s, 24-bit WAV at ${out.sampleRate} Hz.`);
+      status(`Saved ${out.duration.toFixed(1)} s, 24-bit WAV at ${out.sampleRate} Hz.`);
     } catch (e) {
-      status('The export failed: ' + (e && e.message ? e.message : e), true);
+      status('Saving failed: ' + (e && e.message ? e.message : e), true);
     }
     btn.disabled = false;
   });
 
   // ---------- controls ----------
   const inputs = {};
-  function presetValue(id) {
-    const p = E.PRESETS.find((x) => x.id === state.presetId);
-    return (p ? p.p : E.PRESETS[0].p)[id];
-  }
 
   function fmt(c, v) {
     if (c.unit === 'dB') return v <= c.min ? 'off' : `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
@@ -319,7 +316,6 @@
       const sh = state.plan && state.plan.shifts;
       if (sh && c.id === 'pitch') return `${signed(sh.elder)} st`;
       if (sh && c.id === 'lowPitch') return `${signed(sh.low)} st`;
-      if (sh && c.id === 'age') return `${signed(Math.round(sh.elderFormant * 10) / 10)} st`;
       return `${signed(v)} st`;
     }
     return `${Math.round(v)}${c.unit}`;
@@ -350,13 +346,12 @@
       inputs[c.id] = { input, out, c };
       input.addEventListener('input', () => {
         state.params[c.id] = parseFloat(input.value);
-        markEdited();
         onParam(c);
       });
-      // Reset to preset value on double-click / double-tap of the name.
+      // Reset to the default on double-click / double-tap of the name.
       const name = row.querySelector('.ctl-name');
       let lastTap = 0;
-      const reset = (e) => { e.preventDefault(); state.params[c.id] = presetValue(c.id); syncInput(c.id); onParam(c); };
+      const reset = (e) => { e.preventDefault(); state.params[c.id] = E.DEFAULTS[c.id]; syncInput(c.id); onParam(c); };
       name.addEventListener('dblclick', reset);
       name.addEventListener('touchend', (e) => { const t = Date.now(); if (t - lastTap < 350) reset(e); lastTap = t; });
     });
@@ -368,7 +363,7 @@
     input.style.setProperty('--fill', ((state.params[id] - c.min) / (c.max - c.min)) * 100 + '%');
     out.textContent = fmt(c, state.params[id]);
   }
-  function refreshReadouts() { Object.keys(inputs).forEach(syncInput); }
+  function refreshReadouts() { Object.keys(inputs).forEach(syncInput); syncIntensity(); }
 
   // True when the current settings need different pitch-shifted layers
   // (pitch controls, or aggression crossing the point where the older
@@ -390,37 +385,37 @@
     draw();
   }
 
-  function buildPresets() {
-    const wrap = $('presets');
-    E.PRESETS.forEach((p) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'preset'; b.setAttribute('role', 'radio'); b.dataset.id = p.id;
-      b.innerHTML = `${p.name}<small>${p.note}</small>`;
-      b.addEventListener('click', () => applyPreset(p.id));
-      wrap.appendChild(b);
-    });
+  // ---------- Intensity (main screen) ----------
+  const intensity = $('intensity');
+  function syncIntensity() {
+    const v = state.params.intensity;
+    intensity.value = v;
+    intensity.style.setProperty('--fill', v + '%');
+    $('intensityVal').textContent = `${v}%`;
   }
-  function markPresets() {
-    document.querySelectorAll('.preset').forEach((b) => b.setAttribute('aria-checked', b.dataset.id === state.presetId));
+  intensity.addEventListener('input', () => {
+    state.params.intensity = parseFloat(intensity.value);
+    syncIntensity();
+    if (state.graph) state.graph.set(state.params);   // no re-render: intensity never changes the pitch plan
+    draw();
+  });
+
+  // ---------- Tweak panel ----------
+  function setTweakOpen(open, save) {
+    $('tweakBtn').setAttribute('aria-expanded', open);
+    $('tweak').hidden = !open;
+    if (save) { try { localStorage.setItem(TWEAK_KEY, open ? '1' : '0'); } catch (e) { /* storage blocked */ } }
   }
-  function markEdited() {
-    if (!state.presetId) return;
-    const p = E.PRESETS.find((x) => x.id === state.presetId);
-    const same = Object.keys(p.p).every((k) => p.p[k] === state.params[k]);
-    if (!same) document.querySelector(`.preset[data-id="${state.presetId}"]`).classList.add('edited');
-  }
-  function applyPreset(id) {
-    const p = E.PRESETS.find((x) => x.id === id);
-    state.presetId = id;
-    state.params = { ...p.p };
+  $('tweakBtn').addEventListener('click', () => setTweakOpen($('tweakBtn').getAttribute('aria-expanded') !== 'true', true));
+  function resetAll() {
+    state.params = { ...E.DEFAULTS };
     const offlineChanged = planChanged();
-    document.querySelectorAll('.preset').forEach((b) => b.classList.remove('edited'));
-    markPresets();
     refreshReadouts();
     if (state.graph) state.graph.set(state.params);
     if (offlineChanged) updateLayers();
     draw();
   }
+  $('resetBtn').addEventListener('click', resetAll);
 
   // ---------- strata display ----------
   const canvas = $('strataCanvas');
@@ -441,7 +436,7 @@
   }
   function computeEnvs() {
     const L = state.layers, n = 600;
-    state.envs = { dry: envelope(L.dry, n), elder: envelope(L.elderA.croak, n), low: envelope(L.low.voiced, n), whisper: envelope(L.elderA.whisper, n), sub: envelope(L.sub.voiced, n) };
+    state.envs = { dry: envelope(L.dry, n), elder: envelope(L.elderA.croak, n), low: envelope(L.low.voiced, n), sub: envelope(L.sub.voiced, n) };
     draw();
   }
 
@@ -452,18 +447,18 @@
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
     g2.setTransform(dpr, 0, 0, dpr, 0, 0);
     g2.clearRect(0, 0, W, H);
+    const pe = E.effective(state.params);
     const rows = [
       { k: 'dry', label: 'Your voice', lvl: 1, d: 0 },
-      { k: 'elder', label: 'Older voices', lvl: E.db(state.params.elder) * 1.6, d: 'elderA' },
-      { k: 'low', label: 'Low voice', lvl: E.db(state.params.low) * 1.6, d: 'low' },
-      { k: 'whisper', label: 'Whisper', lvl: E.db(state.params.whisper) * 2.2, d: 'whisper' },
-      { k: 'sub', label: 'Sub', lvl: E.db(state.params.sub) * 1.4, d: 0 },
+      { k: 'elder', label: 'Older voices', lvl: E.db(pe.elder) * 1.6, d: 'elderA' },
+      { k: 'low', label: 'Low voice', lvl: E.db(pe.low) * 1.6, d: 'low' },
+      { k: 'sub', label: 'Sub', lvl: E.db(pe.sub) * 1.4, d: 0 },
     ];
     const padL = 14, padR = 14, top = 10, rowH = (H - top - 8) / rows.length;
     const plotW = W - padL - padR;
     const dur = duration();
-    const t = E.syncTimes(state.params.sync);
-    const wet = state.fx ? Math.min(1, E.db(state.params.blend, -24)) : 0;
+    const t = E.syncTimes(pe.sync);
+    const wet = state.fx ? Math.min(1, 1.6 * E.db(pe.blend, -24)) : 0;
     g2.font = '12px ' + getComputedStyle(document.body).fontFamily;
     g2.textBaseline = 'top';
     rows.forEach((r, i) => {
@@ -506,9 +501,10 @@
   window.addEventListener('resize', draw);
 
   // ---------- init ----------
-  buildPresets();
   buildControls();
-  markPresets();
+  let tweakOpen = false;
+  try { tweakOpen = localStorage.getItem(TWEAK_KEY) === '1'; } catch (e) { /* storage blocked */ }
+  setTweakOpen(tweakOpen, false);
   refreshReadouts();
   draw();
 
@@ -516,7 +512,8 @@
   window.__theVoice = {
     state,
     async loadArrayBuffer(ab) { await loadArrayBuffer(ab, 'test clip'); },
-    applyPreset,
-    async render(id) { if (id) applyPreset(id); await updateLayers(); return E.renderOffline(state.layers, state.params); },
+    resetAll,
+    setTweakOpen,
+    async render(over) { if (over) Object.assign(state.params, over); refreshReadouts(); await updateLayers(); return E.renderOffline(state.layers, state.params); },
   };
 })();

@@ -12,47 +12,54 @@
 <div class="page">
   <header class="masthead">
     <h1>The Voice</h1>
-    <p class="lede">Your voice stays in front. A yelling crowd of older voices, a low double and a rumble that shakes the room move underneath it, all made from your own take.</p>
+    <p class="lede">Your voice stays in front. A shouting crowd and a low rumble, made from your own take, move underneath it.</p>
   </header>
 
-  <main class="workspace">
-    <section class="stage" aria-label="Source and playback">
-      <div class="sources">
-        <button type="button" class="btn btn-primary" id="recordBtn"><span class="dot" aria-hidden="true"></span><span class="label">Record</span></button>
-        <label class="btn" id="loadLabel">
-          <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.aif,.aiff,.ogg,.flac" class="visually-hidden">
-          Load a clip
-        </label>
-        <button type="button" class="btn btn-quiet" id="demoBtn">Use a test voice</button>
-      </div>
-      <p class="status" id="status" role="status" aria-live="polite">Record a short spoken line, or load a clip (wav, mp3, m4a, up to a minute).</p>
-      <div class="progress" id="progress" hidden><span id="progressBar"></span></div>
+  <main class="stage" aria-label="The Voice">
+    <div class="sources">
+      <button type="button" class="btn btn-primary" id="recordBtn"><span class="dot" aria-hidden="true"></span><span class="label">Record</span></button>
+      <label class="btn" id="loadLabel">
+        <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.aif,.aiff,.ogg,.flac" class="visually-hidden">
+        Load a clip
+      </label>
+      <button type="button" class="btn btn-quiet" id="demoBtn">Test voice</button>
+    </div>
+    <p class="status" id="status" role="status" aria-live="polite">Record a short spoken line, or load a clip (up to a minute).</p>
+    <div class="progress" id="progress" hidden><span id="progressBar"></span></div>
 
-      <div class="strata" id="strata">
-        <canvas id="strataCanvas" aria-label="Layers over time. Tap to move the playhead."></canvas>
-      </div>
+    <div class="strata" id="strata">
+      <canvas id="strataCanvas" aria-label="Layers over time. Tap to move the playhead."></canvas>
+    </div>
 
-      <div class="transport" id="transport">
-        <button type="button" class="btn btn-primary play" id="playBtn" disabled aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
-        <div class="ab" role="radiogroup" aria-label="Compare">
-          <button type="button" role="radio" aria-checked="true" id="abFx" class="seg on">Effect</button>
-          <button type="button" role="radio" aria-checked="false" id="abDry" class="seg">Dry</button>
-        </div>
-        <button type="button" class="btn btn-quiet toggle" id="loopBtn" aria-pressed="true">Loop</button>
-        <span class="time" id="time">0:00.0</span>
-        <button type="button" class="btn" id="exportBtn" disabled>Export WAV</button>
+    <div class="transport" id="transport">
+      <button type="button" class="btn btn-primary play" id="playBtn" disabled aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+      <div class="ab" role="radiogroup" aria-label="Compare">
+        <button type="button" role="radio" aria-checked="true" id="abFx" class="seg on">Effect</button>
+        <button type="button" role="radio" aria-checked="false" id="abDry" class="seg">Dry</button>
+      </div>
+      <button type="button" class="btn btn-quiet toggle" id="loopBtn" aria-pressed="true">Loop</button>
+      <span class="time" id="time">0:00.0</span>
+      <button type="button" class="btn" id="exportBtn" disabled>Save WAV</button>
+    </div>
+
+    <div class="intensity">
+      <div class="ctl-head"><label class="ctl-name" for="intensity">Intensity</label><output class="ctl-val" for="intensity" id="intensityVal"></output></div>
+      <input type="range" id="intensity" min="0" max="100" step="1">
+      <div class="ctl-ends" aria-hidden="true"><span>subtle</span><span>full</span></div>
+    </div>
+
+    <button type="button" class="disclosure" id="tweakBtn" aria-expanded="false" aria-controls="tweak"><span>Tweak</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></button>
+    <section class="tweak" id="tweak" aria-label="Tweak" hidden>
+      <div id="groups"></div>
+      <div class="tweak-foot">
+        <button type="button" class="btn btn-quiet" id="resetBtn">Reset to default</button>
+        <p class="hint">Pitch offsets follow your own voice. Double-click a name (double-tap on a phone) to reset one control.</p>
       </div>
     </section>
-
-    <aside class="desk" aria-label="Controls">
-      <div class="presets" role="radiogroup" aria-label="Presets" id="presets"></div>
-      <div id="groups"></div>
-      <p class="hint" id="hint">Pitch controls offset intervals that follow your own voice. Double-click a control name (double-tap on a phone) to return it to the preset.</p>
-    </aside>
   </main>
 
   <footer class="colophon">
-    <p>Runs in your browser; nothing is uploaded. Output never goes above -1 dBFS. How it is built and what it is based on: <a href="RESEARCH.md">RESEARCH.md</a>.</p>
+    <p>Runs in your browser; nothing is uploaded. <a href="RESEARCH.md">How it is built</a>.</p>
   </footer>
 </div>
 <script src="dsp.js"></script>
