@@ -337,23 +337,26 @@
 
   /**
    * croak(voiced, sampleRate, seed) -> Float32Array
-   * Vocal-fry style roughness: the voice is gated by an irregular train of
-   * glottal-like pulses at 30-75 Hz with random spacing and height, and every
-   * other pulse is weaker (period doubling, as in creaky voice), so it
-   * rattles like a creaky older voice. RMS is matched to the input.
+   * Vocal-fry style unevenness: the voice's level follows an irregular train
+   * of soft glottal-like pulses at 30-75 Hz with random spacing and height,
+   * and every other pulse is weaker (period doubling, as in creaky voice).
+   * The modulation is partial (the voice never drops below ~45 %) and each
+   * pulse rises over 2.5 ms, so it reads as an older, uneven voice rather
+   * than as chopped or noisy audio. RMS is matched to the input.
    */
   function croak(x, sr, seed) {
     const random = rng(seed || 777);
     const L = x.length, out = new Float32Array(L);
+    const depth = 0.55;
     let n = 0, odd = false;
     while (n < L) {
       const T = Math.round(sr * (0.013 + random() * 0.02));     // 13-33 ms
-      const amp = (0.35 + random() * 1.1) * (odd ? 0.25 + random() * 0.35 : 1);
-      const tau = T * (0.12 + random() * 0.16);
-      const rise = Math.max(1, Math.round(sr * 0.0006));
+      const amp = (0.5 + random() * 0.5) * (odd ? 0.45 + random() * 0.3 : 1);
+      const tau = T * (0.25 + random() * 0.2);
+      const rise = Math.max(1, Math.round(sr * 0.0025));
       for (let i = 0; i < T && n + i < L; i++) {
-        const e = i < rise ? i / rise : Math.exp(-(i - rise) / tau);
-        out[n + i] = x[n + i] * (0.04 + amp * e);
+        const e = i < rise ? 0.5 - 0.5 * Math.cos(Math.PI * i / rise) : Math.exp(-(i - rise) / tau);
+        out[n + i] = x[n + i] * (1 - depth + depth * amp * e);
       }
       n += T; odd = !odd;
     }
@@ -375,10 +378,11 @@
 
   /**
    * crackle(voiced, sampleRate, seed) -> Float32Array
-   * Sparse, uneven pops and ticks (0.1-0.8 ms bursts, ~120-420 per second)
-   * whose height follows the voice's own envelope, so they sit inside the
-   * words and stop with them: under silence the output is exactly zero.
-   * RMS is matched to the input's.
+   * Sparse, uneven ticks (0.3-1.2 ms soft bursts, ~25-70 per second, only
+   * where the voice is within ~18 dB of its peak) whose height follows the
+   * voice's own envelope, so they sit inside the words and stop with them:
+   * under silence the output is exactly zero. RMS is matched to the input's;
+   * the graph mixes it in far below the voice.
    */
   function crackle(x, sr, seed) {
     const random = rng((seed || 99) * 7 + 3);
@@ -386,17 +390,17 @@
     const env = follow(x, sr, 1, 25);
     let peak = 0; for (let i = 0; i < L; i++) peak = Math.max(peak, env[i]);
     if (peak <= 0) return out;
-    const lo = peak * 0.01, hi = peak * 0.06; // gate: closed below -40 dB, open above -24 dB re peak
+    const lo = peak * 0.06, hi = peak * 0.125; // gate: closed below -24 dB, open above -18 dB re peak
     let n = Math.round(random() * sr * 0.004);
     while (n < L) {
       const e = env[n];
       const open = e <= lo ? 0 : e >= hi ? 1 : (e - lo) / (hi - lo);
       if (open > 0) {
-        const len = Math.round(sr * (0.0001 + random() * 0.0007));
-        const tau = len * 0.35, h = e * open * Math.pow(random(), 1.8) * (random() < 0.5 ? -1 : 1);
-        for (let i = 0; i < len && n + i < L; i++) out[n + i] += h * Math.exp(-i / tau) * (random() * 2 - 1);
+        const len = Math.round(sr * (0.0003 + random() * 0.0009));
+        const h = e * open * Math.pow(random(), 1.8) * (random() < 0.5 ? -1 : 1);
+        for (let i = 0; i < len && n + i < L; i++) out[n + i] += h * Math.sin(Math.PI * i / len) * (random() * 2 - 1);
       }
-      const rate = 120 + 300 * open;                    // pops per second
+      const rate = 25 + 45 * open;                      // ticks per second
       n += 1 + Math.round(-Math.log(1 - random() * 0.999) * sr / rate);
     }
     let si = 0, so = 0;
