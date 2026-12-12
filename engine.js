@@ -384,10 +384,11 @@
     // 8. Glue, output, safety.
     chain(wetBus, wetGain, glueBus);
     const glue = comp(-20, 2.5, 8, 0.008, 0.2);
-    const outGain = G(1);
+    const outGain = G(1), limBus = G(1), rawGain = G(0);
+    ins.dry.connect(rawGain); rawGain.connect(limBus);   // Dry compare: the untouched take, straight to the limiter
     const limiter = comp(-6, 20, 0, 0.001, 0.12);
     const ceiling = ctx.createWaveShaper(); ceiling.curve = ceilingCurve();
-    chain(glueBus, glue, G(0.6), outGain, limiter, G(1.0), ceiling, destination);
+    chain(glueBus, glue, G(0.6), outGain, limBus, limiter, G(1.0), ceiling, destination);
 
     let fx = true, last = null, sources = [];
     const now = () => ctx.currentTime;
@@ -439,7 +440,8 @@
       setParam(driveOut.gain, 1 / (1 + d * 0.9), s);
       setParam(roomLvl.gain, Math.pow(p.room / 100, 1.5) * 0.9, s);
       setParam(wetGain.gain, fx ? db(p.blend, -24) : 0, s);
-      setParam(dryGain.gain, 2 * db(p.lead || 0, -24), s);   // +6 dB makeup after the lead compressor
+      setParam(dryGain.gain, fx ? 2 * db(p.lead || 0, -24) : 0, s);
+      setParam(rawGain.gain, fx ? 0 : 1, s);   // +6 dB makeup after the lead compressor
       setParam(outGain.gain, db(p.output, -99), s);
     }
 

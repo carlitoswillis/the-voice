@@ -178,6 +178,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px 
 .colophon { margin-top: 36px; color: var(--muted); font-size: .875rem; }
 .colophon p { margin: 0; max-width: 40rem; }
 
+/* ---------- touch: every control has a 44 px hit area ---------- */
+@media (pointer: coarse), (max-width: 860px) {
+  .seg { min-height: var(--tap); }
+  .ab { align-self: stretch; }
+  input[type="range"] { height: var(--tap); margin: 0; }
+  .ctl-head { align-items: center; }
+  .ctl-name { min-height: var(--tap); }
+  .colophon a { display: inline-block; min-height: var(--tap); line-height: var(--tap); }
+}
+
 /* ---------- phone ---------- */
 @media (max-width: 860px) {
   .page { padding: 24px 16px calc(96px + env(safe-area-inset-bottom)); }
